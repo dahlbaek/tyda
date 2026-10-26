@@ -38,13 +38,20 @@ trait ReadablePathTableBase[M, P <: Partitioner] extends TableBase {
       case Format.Json => "*.json"
     }
   def unpivot: Boolean = false
+  def completion: Completion = Completion.SuccessMarker
 }
 
 trait ReadablePathTable[M, P <: Partitioner] extends ReadablePathTableBase[M, P] {
   def prefix: String
 
   def source(path: String): Source.Path[M, P] =
-    Source.Path[M, P](withSlash(withSlash(path) + prefix), format, unpivot, filenameGlobFilter)
+    Source.Path[M, P](
+      withSlash(withSlash(path) + prefix),
+      format,
+      unpivot,
+      filenameGlobFilter,
+      completion = completion
+    )
 }
 
 trait WritablePathTable[M, P <: Partitioner] extends TableBase {

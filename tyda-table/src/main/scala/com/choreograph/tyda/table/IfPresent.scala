@@ -14,13 +14,18 @@ import com.choreograph.tyda.aggregates.count
   * read would find no data. This forces the job to handle the absent case.
   *
   * Presence is decided by listing partitions or files, not by counting rows:
-  *   - A [[Source.Path]] partition is complete if its directory contains a
-  *     [[Dataset.SuccessMarker]], which the runners write after all data. The
-  *     read is restricted to the complete partitions matching the read
-  *     partitions, and is present if there is at least one. A partition written
-  *     with zero rows is therefore present and reads as `Some` of an empty
-  *     Dataset. A partition left behind by a failed write is skipped, and a
-  *     base path that does not exist is absent.
+  *   - Which [[Source.Path]] partitions are complete is decided by the
+  *     [[Completion]] of the source. With [[Completion.SuccessMarker]], the
+  *     default, a partition is complete if its directory contains a
+  *     [[Dataset.SuccessMarker]], which the runners write after all data. A
+  *     partition written with zero rows is then present and reads as `Some` of
+  *     an empty Dataset, and a partition left behind by a failed write is
+  *     skipped. With [[Completion.AnyDataFile]], for data from producers that
+  *     write no markers, a partition is complete if its directory contains a
+  *     file matching the `filenameGlobFilter` of the source. The read is
+  *     restricted to the complete partitions matching the read partitions, and
+  *     is present if there is at least one. A base path that does not exist is
+  *     absent.
   *   - A [[Source.Table]] partitioned by [[Partitioner.Hive]] is present if a
   *     partition matching the read partitions exists. For other partitioners
   *     the table must contain at least one row matching the read partitions.
@@ -31,16 +36,18 @@ import com.choreograph.tyda.aggregates.count
   *     date, or on the override date if one is given. The per-partition
   *     variants read the newest complete partition for each partition value.
   *
-  * Markers are only looked for at the depth of the partitioner of the read: the
-  * marker of a [[Partitioner.None]] source is in its base directory, and the
-  * markers of a [[Partitioner.Hive]] source are in the directories of its
-  * innermost partition. Data written below the partitions of the read, e.g.
-  * `date=…/supplier=…/` read as `date=…/`, therefore counts as absent.
+  * Markers and data files are only looked for at the depth of the partitioner
+  * of the read: those of a [[Partitioner.None]] source are in its base
+  * directory, and those of a [[Partitioner.Hive]] source are in the directories
+  * of its innermost partition. Data written below the partitions of the read,
+  * e.g. `date=…/supplier=…/` read as `date=…/`, therefore counts as absent.
   *
   * Stale data counts as present. A source that is overwritten every run still
   * holds the data of the previous run after the writer failed, and [[Latest]]
   * falls back to the newest complete partition. Both match what the normal read
   * would return, except that the normal read also reads incomplete partitions.
+  * With [[Completion.AnyDataFile]] a partially written partition counts as
+  * complete.
   *
   * [[ArgsParser]] and [[SourceSinkTraversal]] are transparent, except that
   * [[SourceSinkTraversal.sources]] marks the wrapped sources with
@@ -65,7 +72,7 @@ object IfPresent {
       p: P
   ): Dataset.Single[Boolean] =
     source match {
-      case Source.Path(basePath, _, _, _, _) => nonEmpty(completePartitions[V, P](basePath, p))
+      case path: Source.Path[M, P] => nonEmpty(completePartitions[V, P](path, p))
       case Source.Table(identifier, location) => p match {
           case _: Partitioner.Hive[?] =>
             nonEmpty(Dataset.readTablePartitions[V](identifier, location).where(decoder.predicate(p)))
@@ -80,12 +87,22 @@ object IfPresent {
         Dataset.single(Source.matchingValues(dataMap, p).nonEmpty)
     }
 
-  /** The partitions matching `p` below `basePath` that contain a
-    * [[Dataset.SuccessMarker]].
+  /** The partitions of `source` matching `p` that are complete according to its
+    * [[Completion]].
     */
-  private[table] def completePartitions[V: Codec, P <: Partitioner](basePath: String, p: P)(using
+  private[table] def completePartitions[V: Codec, P <: Partitioner](source: Source.Path[?, P], p: P)(using
       decoder: Partitioner.Determinator[V, P]
-  ): Dataset[V] = Dataset.readFilePaths(p.path(basePath), Dataset.SuccessMarker).select(_.udf(decoder.decode))
+  ): Dataset[V] = {
+    val completeFilenameGlob = source.completion match {
+      case Completion.SuccessMarker => Dataset.SuccessMarker
+      case Completion.AnyDataFile => source.filenameGlobFilter
+    }
+    Dataset
+      .readFilePaths(p.path(source.basePath), completeFilenameGlob)
+      .select(_.udf(path => path.substring(0, path.lastIndexOf('/') + 1)))
+      .distinct
+      .select(_.udf(decoder.decode))
+  }
 
   /** Restricts `read` to the partitions in `partitions`. */
   private[table] def restrictTo[V, M](
@@ -113,8 +130,8 @@ object IfPresent {
       Option.when(check(present[M, V, P](ifPresent, p))) {
         val read = ifPresent.asDataset(p)
         ifPresent match {
-          case Source.Path(basePath, _, _, _, _) if p.partitions.nonEmpty =>
-            restrictTo(read, completePartitions[V, P](basePath, p))
+          case path: Source.Path[M, P] if p.partitions.nonEmpty =>
+            restrictTo(read, completePartitions[V, P](path, p))
           case _ => read
         }
       }

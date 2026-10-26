@@ -347,6 +347,19 @@ class ArgsParserSuite extends AnyFunSuite {
     assert(ArgsParser.serialize(expected) == args)
   }
 
+  test("support reading Source.Path with completion") {
+    val args = Seq("--source-base-path", "/tmp", "--source-completion", "any-data-file")
+    val expected = ArgsWithSource(Source.Path("/tmp", completion = Completion.AnyDataFile))
+    assert(ArgsParser.parse[ArgsWithSource](args) == Right(expected))
+    assert(ArgsParser.serialize(expected) == args)
+  }
+
+  test("Source.Path with the default completion serializes without it") {
+    val source = ArgsWithSource(Source.Path("/tmp", completion = Completion.SuccessMarker))
+    assert(ArgsParser.serialize(source) == Seq("--source-base-path", "/tmp"))
+    assert(ArgsParser.parse[ArgsWithSource](Seq("--source-base-path", "/tmp")) == Right(source))
+  }
+
   test("support reading Option[Source]") {
     val args = Seq("--source-base-path", "/tmp")
     val expected = ArgsWithOptionSource(Some(Source.Path("/tmp")))
@@ -649,6 +662,7 @@ class ArgsParserSuite extends AnyFunSuite {
                       |  --source-unpivot <true|false> (default: false)
                       |  --source-filename-glob-filter <string> (default: *.parquet)
                       |  --source-numerics-read-mode <exact|widen-big-query> (default: exact)
+                      |  --source-completion <success-marker|any-data-file> (default: success-marker)
                       |Table:
                       |  --source-identifier <string> [required]
                       |  --source-location <native|big-query> (default: native)

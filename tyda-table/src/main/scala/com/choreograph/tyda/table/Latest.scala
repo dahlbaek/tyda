@@ -55,7 +55,8 @@ object Latest {
       creator: Partitioner.Creator[PartitionValue, Partitioner.Hive[PartitionValue]]
   ): Dataset[PartitionValue] =
     source match {
-      case Source.Path(basePath, _, _, _, _) => IfPresent.completePartitions(basePath, creator.unfixed)
+      case path: Source.Path[?, Partitioner.Hive[PartitionValue]] =>
+        IfPresent.completePartitions(path, creator.unfixed)
       case _ => source.asPartitionDataset(creator.unfixed)
     }
 

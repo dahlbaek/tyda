@@ -27,6 +27,14 @@ object IfPresentSpec {
   object ByDateAndOther extends PathTable[Model, Partitioner.Hive[DateAndOther]] {
     def prefix = "by-date-and-other"
   }
+  object ExternalUnpartitioned extends ReadablePathTable[Model, Partitioner.None] {
+    def prefix = "external-unpartitioned"
+    override def completion = Completion.AnyDataFile
+  }
+  object ExternalByDate extends ReadablePathTable[Model, Partitioner.Hive[Date]] {
+    def prefix = "external-by-date"
+    override def completion = Completion.AnyDataFile
+  }
 
   final case class ArgsWithSource(source: Unpartitioned.Source, optional: Option[ByDate.Source])
   final case class ArgsWithIfPresent(
@@ -287,6 +295,59 @@ class IfPresentSpec extends AnyFunSuite {
       val latest = IfPresent(Latest[ByDateAndOther.Source, Int](source))
       val values = latest.readLatestForEachPartitionIfPresent(5)
       assert(values.isEmpty)
+    }
+  }
+
+  test("table completion is passed to its sources") {
+    assert(ExternalByDate.source("/data").completion == Completion.AnyDataFile)
+    assert(ByDate.source("/data").completion == Completion.SuccessMarker)
+  }
+
+  test("any data file: unpartitioned path with data but without success marker is present") {
+    withTempDir { dir =>
+      val source = ExternalUnpartitioned.source(dir)
+      writeIncomplete(source.basePath, Seq(Model("a")))
+      assert(IfPresent(source).readIfPresent.isDefined)
+    }
+  }
+
+  test("any data file: unpartitioned path that is an empty directory is absent") {
+    withTempDir { dir =>
+      val source = ExternalUnpartitioned.source(dir)
+      Files.createDirectories(java.nio.file.Path.of(source.basePath))
+      assert(IfPresent(source).readIfPresent.isEmpty)
+    }
+  }
+
+  test("any data file: unpartitioned path that does not exist is absent") {
+    withTempDir { dir =>
+      assert(IfPresent(ExternalUnpartitioned.source(s"$dir/missing")).readIfPresent.isEmpty)
+    }
+  }
+
+  test("any data file: only partitions with data files are read") {
+    withTempDir { dir =>
+      val source = ExternalByDate.source(dir)
+      writeIncomplete(Partitioner.Hive.fromValue(Date(1)).path(source.basePath), Seq(Model("a")))
+      Files.createDirectories(
+        java.nio.file.Path.of(Partitioner.Hive.fromValue(Date(2)).path(source.basePath))
+      )
+      val read = IfPresent(source).asDatasetIfPresent(Partitioner.Hive.unfixed[Date])
+      assert(read.map(_.withPartitionValues.compute) == Some(Seq(Date(1) -> Model("a"))))
+      assert(IfPresent(source).asDatasetIfPresent(Partitioner.Hive.fromValue(Date(2))).isEmpty)
+    }
+  }
+
+  test("any data file: latest falls back to the newest partition with data files") {
+    withTempDir { dir =>
+      val source = ExternalByDate.source(dir)
+      writeIncomplete(Partitioner.Hive.fromValue(Date(1)).path(source.basePath), Seq(Model("a")))
+      Files.createDirectories(
+        java.nio.file.Path.of(Partitioner.Hive.fromValue(Date(2)).path(source.basePath))
+      )
+      val latest = IfPresent(Latest[ExternalByDate.Source, Int](source))
+      assert(latest.readLatestWithPartitionsIfPresent(5).map(_.compute) == Some(Seq(Date(1) -> Model("a"))))
+      assert(latest.readLatestIfPresent(0).isEmpty)
     }
   }
 

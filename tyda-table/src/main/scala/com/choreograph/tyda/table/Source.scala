@@ -35,13 +35,17 @@ enum Source[M, P <: Partitioner] {
     *   The glob filter to apply to the filenames in the path. This is used to
     *   filter out files that should not be read. The glob filter is applied to
     *   the filenames in the path, not the full path.
+    * @param completion
+    *   How `…IfPresent` reads decide which partitions are complete, see
+    *   [[IfPresent]]. Other reads ignore it.
     */
   case Path(
       basePath: String,
       format: Format = Format.Parquet,
       unpivot: Boolean = false,
       filenameGlobFilter: String = "*.parquet",
-      numericsReadMode: NumericsReadMode = NumericsReadMode.Exact
+      numericsReadMode: NumericsReadMode = NumericsReadMode.Exact,
+      completion: Completion = Completion.SuccessMarker
   ) extends Source[M, P]
 
   case Table(identifier: String, location: TableLocation = TableLocation.Native)
@@ -100,7 +104,7 @@ object Source {
   )(using decoder: Partitioner.Determinator[V, Partitioner.Hive[V]]) {
     def asPartitionDataset(p: Partitioner.Hive[V]): Dataset[V] =
       source match {
-        case Source.Path(basePath, _, _, _, _) => Dataset.readPartitionsPaths[V](p.path(basePath))
+        case Source.Path(basePath = basePath) => Dataset.readPartitionsPaths[V](p.path(basePath))
         case Source.Table(identifier, location) =>
           Dataset.readTablePartitions[V](identifier, location).where(decoder.predicate(p))
         case Source.Test(testValues, metadata) =>
@@ -118,13 +122,14 @@ object Source {
 
     def asDataset(p: P)(using Codec[V]): ReadDatasetWrapper[V, M] =
       source match {
-        case path @ Source.Path(_, _, _, _, NumericsReadMode.WidenBigQuery) =>
+        case path @ Source.Path(numericsReadMode = NumericsReadMode.WidenBigQuery) =>
           val wideCodecAndCast = NumericsReadMode.widenBigQuery(Codec[M])
           path
             .copy(numericsReadMode = NumericsReadMode.Exact)
             .asDataset(p)(using wideCodecAndCast.codec)
             .select(wideCodecAndCast.cast)
-        case Source.Path(basePath, format, unpivot, filenameGlobFilter, NumericsReadMode.Exact) => p match {
+        case Source.Path(basePath, format, unpivot, filenameGlobFilter, NumericsReadMode.Exact, _) =>
+          p match {
             case _: Partitioner.Hive[?] if !unpivot =>
               val partioned =
                 Dataset.readWithHivePartitions[V, M](basePath, p.path(basePath), format, filenameGlobFilter)
