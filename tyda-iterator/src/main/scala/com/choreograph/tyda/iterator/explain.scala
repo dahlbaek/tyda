@@ -59,6 +59,7 @@ private def children[T](ds: Dataset[T] | Dataset.Action): Seq[Dataset[?]] =
     case Dataset.ReadWithMetadata(read) => Seq(read)
     case Dataset.ReadPathWithHivePartitions(basePath = _) => Seq.empty
     case Dataset.ReadPartitionsPaths(path = _) => Seq.empty
+    case Dataset.ReadFilePaths(path = _) => Seq.empty
     case Dataset.ReadTablePartitionsPaths(identifier = _) => Seq.empty
     case Dataset.Select(input, _) => Seq(input)
     case Dataset.Union(left, right) => Seq(left, right)
@@ -89,6 +90,7 @@ private def exprs[T](ds: Dataset[T] | Dataset.Action): Seq[AnyCompiledExpr] =
     case Dataset.ReadWithMetadata(_) => Seq.empty
     case Dataset.ReadPathWithHivePartitions(basePath = _) => Seq.empty
     case Dataset.ReadPartitionsPaths(path = _) => Seq.empty
+    case Dataset.ReadFilePaths(path = _) => Seq.empty
     case Dataset.ReadTablePartitionsPaths(identifier = _) => Seq.empty
     case Dataset.Select(_, compiled) => Seq(compiled)
     case Dataset.Union(_, _) => Seq.empty

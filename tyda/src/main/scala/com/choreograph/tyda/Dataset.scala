@@ -697,6 +697,16 @@ object Dataset {
     */
   def readPartitionsPaths[P: Codec as codec](path: String): Dataset[P] = ReadPartitionsPaths(path, codec)
 
+  /** List the files directly inside the directories matching `path` whose names
+    * match `filenameGlobFilter`.
+    *
+    * Both `path` and `filenameGlobFilter` may be globs, as in [[read]]. Paths
+    * that do not exist give no rows. Only files are returned, so empty
+    * directories and directories without matching files give no rows either.
+    */
+  def readFilePaths(path: String, filenameGlobFilter: String): Dataset[String] =
+    ReadFilePaths(path, filenameGlobFilter)
+
   /** Read the partition paths from a table using its name.
     *
     * The is a path with hive partitions. This is the same format as
@@ -961,7 +971,12 @@ object Dataset {
       * THis should never be expose outside of Tyda.
       */
     private[Dataset] def unsafe[T](ds: Dataset[T]): Single[T] = ds
-    extension [T](ds: Single[T]) { def value: Expr[T] = Expr.lift(ExprNode.ScalarSubquery(ds)) }
+    extension [T](ds: Single[T]) {
+      def value: Expr[T] = Expr.lift(ExprNode.ScalarSubquery(ds))
+
+      /** Transform the single value. */
+      def selectValue[U](f: Expr[T] => Expr[U]): Single[U] = unsafe(ds.select(f))
+    }
   }
 
   private[tyda] final case class ReadPathWithHivePartitions[P, T](
@@ -996,6 +1011,8 @@ object Dataset {
   }
   private[tyda] final case class ReadPartitionsPaths[P](path: String, override val codec: Codec[P])
       extends Dataset[P](using codec)
+  private[tyda] final case class ReadFilePaths(path: String, filenameGlobFilter: String)
+      extends Dataset[String]
   private[tyda] final case class ReadTablePartitionsPaths[P](
       identifier: String,
       location: TableLocation,

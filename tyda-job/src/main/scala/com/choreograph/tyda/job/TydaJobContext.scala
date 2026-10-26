@@ -8,6 +8,7 @@ import com.choreograph.tyda.Dataset
 import com.choreograph.tyda.Runner
 import com.choreograph.tyda.RunnerArgs
 import com.choreograph.tyda.table.Partitioner
+import com.choreograph.tyda.table.Presence
 import com.choreograph.tyda.table.Sink
 import com.choreograph.tyda.table.Source
 
@@ -17,6 +18,8 @@ class TydaJobContext(private val runner: Runner) {
   def this(args: TydaJobArgs, name: String) = this(RunnerArgs.createRunner(args.runner, name))
 
   private val writes = mutable.Queue.empty[Write[?, ?]]
+
+  given presenceCheck: Presence.Check = Presence.Check(runner)
 
   private[tyda] def usedSinks: Seq[Sink[?, ?]] = writes.iterator.map(_.sink).toSeq
 

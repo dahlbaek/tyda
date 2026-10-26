@@ -34,16 +34,43 @@ object Latest {
     /** Determine the latest date partition but no later than `runDate`.
       */
     def latestDate(runDate: Date): Dataset.Single[Option[Date]] =
-      latest.overrideDate match {
-        case Some(overrideDate) => Dataset.single(Some(overrideDate))
-        case None => latest
-            .source
-            .asPartitionDataset(creator.unfixed)
-            .select(_.select[Date])
-            .where(_ <= runDate)
-            .aggregate(max)
-      }
+      latestDateIn(latest.overrideDate, latest.source.asPartitionDataset(creator.unfixed), runDate)
   }
+
+  private def latestDateIn[Date: Codec: Comparable, PartitionValue: Selector.To[Date]](
+      overrideDate: Option[Date],
+      partitions: Dataset[PartitionValue],
+      runDate: Date
+  ): Dataset.Single[Option[Date]] =
+    overrideDate match {
+      case Some(overrideDate) => Dataset.single(Some(overrideDate))
+      case None => partitions.select(_.select[Date]).where(_ <= runDate).aggregate(max)
+    }
+
+  /** The partitions that an `…IfPresent` read may read, see [[IfPresent]]. */
+  private def completePartitions[PartitionValue: Codec](
+      source: Source[?, Partitioner.Hive[PartitionValue]]
+  )(using
+      decoder: Partitioner.Determinator[PartitionValue, Partitioner.Hive[PartitionValue]],
+      creator: Partitioner.Creator[PartitionValue, Partitioner.Hive[PartitionValue]]
+  ): Dataset[PartitionValue] =
+    source match {
+      case Source.Path(basePath, _, _, _, _) => IfPresent.completePartitions(basePath, creator.unfixed)
+      case _ => source.asPartitionDataset(creator.unfixed)
+    }
+
+  private def latestDateForEachPartitionIn[Date: Comparable, PartitionValue: Remover.Of[
+    Date
+  ] as r: Selector.To[Date]](partitions: Dataset[PartitionValue], runDate: Date)(using
+      Groupable[r.Out]
+  ): Dataset[(r.Out, Date)] =
+    partitions
+      .where(_.select[Date] <= runDate)
+      .groupByKey(_.remove[Date])
+      .selectValues(_.select[Date])
+      .aggregateValue(max)
+      .pairs
+
   extension [M: Codec, Date: Codec: Comparable, PartitionValue: Codec: Selector.To[Date]](
       latest: Latest[Source[M, Partitioner.Hive[PartitionValue]], Date]
   )(using
@@ -68,6 +95,35 @@ object Latest {
     def readLatest(runDate: Date): Dataset[M] = readLatestWithPartitions(runDate).select(_._2)
   }
 
+  extension [M: Codec, Date: Codec: Comparable, PartitionValue: Codec: Selector.To[Date]](
+      ifPresent: IfPresent[Latest[Source[M, Partitioner.Hive[PartitionValue]], Date]]
+  )(using
+      decoder: Partitioner.Determinator[PartitionValue, Partitioner.Hive[PartitionValue]],
+      creator: Partitioner.Creator[PartitionValue, Partitioner.Hive[PartitionValue]]
+  )(using check: Presence.Check) {
+
+    /** Like [[readLatestWithPartitions]], but only reads complete partitions,
+      * see [[IfPresent]]. `None` if there is no complete partition on or before
+      * `runDate`.
+      */
+    def readLatestWithPartitionsIfPresent(runDate: Date): Option[Dataset[(PartitionValue, M)]] = {
+      val latest = ifPresent.unwrap
+      val complete = completePartitions(latest.source)
+      val latestDate = latestDateIn(latest.overrideDate, complete, runDate).value
+      val partitions = complete.where(p => latestDate.contains(p.select[Date]))
+      Option.when(check(
+        IfPresent.nonEmpty(partitions)
+      ))(IfPresent.restrictTo(latest.source.asDataset(creator.unfixed), partitions).withPartitionValues)
+    }
+
+    /** Like [[readLatest]], but only reads complete partitions, see
+      * [[IfPresent]]. `None` if there is no complete partition on or before
+      * `runDate`.
+      */
+    def readLatestIfPresent(runDate: Date): Option[Dataset[M]] =
+      readLatestWithPartitionsIfPresent(runDate).map(_.select(_._2))
+  }
+
   extension [M: Codec, Date: Codec: Comparable, PartitionValue: Codec: Remover.Of[Date] as r: Selector.To[
     Date
   ]](latest: Latest[Source[M, Partitioner.Hive[PartitionValue]], Date])(using
@@ -78,15 +134,19 @@ object Latest {
     /** Read the latest date partition for each partition but no later than
       * `runDate`.
       */
-    def readLatestForEachPartitionWithPartitions(runDate: Date): Dataset[(PartitionValue, M)] = {
-      val latestDate = latest
-        .source
-        .asPartitionDataset(creator.unfixed)
-        .where(_.select[Date] <= runDate)
-        .groupByKey(_.remove[Date])
-        .selectValues(_.select[Date])
-        .aggregateValue(max)
-        .pairs
+    def readLatestForEachPartitionWithPartitions(runDate: Date): Dataset[(PartitionValue, M)] =
+      readLatestForEachPartitionWithPartitionsIn(latest.source.asPartitionDataset(creator.unfixed), runDate)
+
+    def readLatestForEachPartition(runDate: Date): Dataset[(Date, M)] =
+      readLatestForEachPartitionWithPartitions(runDate).select { case Expr(partition, model) =>
+        (partition.select[Date], model)
+      }
+
+    private[table] def readLatestForEachPartitionWithPartitionsIn(
+        partitions: Dataset[PartitionValue],
+        runDate: Date
+    ): Dataset[(PartitionValue, M)] = {
+      val latestDate = latestDateForEachPartitionIn[Date, PartitionValue](partitions, runDate)
         .aggregate(collect)
         .value
         .getOrElse(raiseError[Seq[(r.Out, Date)]](s"No partitions found before or on ${runDate} for ${latest
@@ -98,11 +158,39 @@ object Latest {
         .withPartitionValues
         .where { case Expr(p, _) => latestDate.get(p.remove[Date]).contains(p.select[Date]) }
     }
+  }
 
-    def readLatestForEachPartition(runDate: Date): Dataset[(Date, M)] =
-      readLatestForEachPartitionWithPartitions(runDate).select { case Expr(partition, model) =>
+  extension [M: Codec, Date: Codec: Comparable, PartitionValue: Codec: Remover.Of[Date] as r: Selector.To[
+    Date
+  ]](ifPresent: IfPresent[Latest[Source[M, Partitioner.Hive[PartitionValue]], Date]])(using
+      decoder: Partitioner.Determinator[PartitionValue, Partitioner.Hive[PartitionValue]],
+      creator: Partitioner.Creator[PartitionValue, Partitioner.Hive[PartitionValue]]
+  )(using Groupable[r.Out], Codec[r.Out])(using check: Presence.Check) {
+
+    /** Like [[readLatestForEachPartitionWithPartitions]], but only reads
+      * complete partitions, see [[IfPresent]]. So each partition falls back to
+      * its latest complete date partition. `None` if there is no complete
+      * partition on or before `runDate`.
+      */
+    def readLatestForEachPartitionWithPartitionsIfPresent(
+        runDate: Date
+    ): Option[Dataset[(PartitionValue, M)]] = {
+      val latest = ifPresent.unwrap
+      val complete = completePartitions(latest.source)
+      val latestDates = latestDateForEachPartitionIn[Date, PartitionValue](complete, runDate)
+      Option.when(check(
+        IfPresent.nonEmpty(latestDates)
+      ))(latest.readLatestForEachPartitionWithPartitionsIn(complete, runDate))
+    }
+
+    /** Like [[readLatestForEachPartition]], but only reads complete partitions,
+      * see [[IfPresent]]. `None` if there is no complete partition on or before
+      * `runDate`.
+      */
+    def readLatestForEachPartitionIfPresent(runDate: Date): Option[Dataset[(Date, M)]] =
+      readLatestForEachPartitionWithPartitionsIfPresent(runDate).map(_.select { case Expr(partition, model) =>
         (partition.select[Date], model)
-      }
+      })
   }
 
   private final case class OnlyDate[Date](overrideDate: Option[Date] = None)

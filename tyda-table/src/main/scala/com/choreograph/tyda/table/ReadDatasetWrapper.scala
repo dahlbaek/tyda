@@ -15,6 +15,9 @@ sealed trait ReadDatasetWrapper[P, T] {
 
   private[table] def select[U](f: Expr[T] => Expr[U]): ReadDatasetWrapper[P, U] =
     ReadDatasetWrapper.Select(this, f)
+
+  private[table] def where(predicate: Expr[P] => Expr[Boolean]): ReadDatasetWrapper[P, T] =
+    ReadDatasetWrapper.Where(this, predicate)
 }
 
 object ReadDatasetWrapper {
@@ -86,6 +89,17 @@ object ReadDatasetWrapper {
         e
       )
     def withFileMetadataAndPartitionValues: Dataset[(FileMetadata, P, T)] = withPartitionValues
+  }
+
+  private final case class Where[P, T](from: ReadDatasetWrapper[P, T], predicate: Expr[P] => Expr[Boolean])
+      extends ReadDatasetWrapper[P, T] {
+    def values: Dataset[T] = withPartitionValues.select(_._2)
+    def withFileMetadata: Dataset[(FileMetadata, T)] =
+      withFileMetadataAndPartitionValues.select(x => (x._1, x._3))
+    def withPartitionValues: Dataset[(P, T)] =
+      from.withPartitionValues.where { case Expr(p, _) => predicate(p) }
+    def withFileMetadataAndPartitionValues: Dataset[(FileMetadata, P, T)] =
+      from.withFileMetadataAndPartitionValues.where { case Expr(_, p, _) => predicate(p) }
   }
 
   private final case class Select[P, T, U](from: ReadDatasetWrapper[P, T], f: Expr[T] => Expr[U])

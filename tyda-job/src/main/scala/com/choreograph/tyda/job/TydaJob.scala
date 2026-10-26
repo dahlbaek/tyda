@@ -8,6 +8,7 @@ import com.choreograph.tyda.RunnerArgs
 import com.choreograph.tyda.table.ArgsParser
 import com.choreograph.tyda.table.Partitioner
 import com.choreograph.tyda.table.Partitioner.Creator
+import com.choreograph.tyda.table.Presence
 import com.choreograph.tyda.table.Sink
 import com.choreograph.tyda.table.SourceSinkTraversal
 
@@ -51,6 +52,8 @@ abstract class TydaJob[JobArgs](using
         context.run()
       case Left(error) => throw new IllegalArgumentException(s"Error parsing arguments: ${error.formatted}")
     }
+
+  given (using context: TydaJobContext): Presence.Check = context.presenceCheck
 
   extension [T, V, P <: Partitioner: Creator.From[V] as creator](
       dataset: Dataset[T]

@@ -118,6 +118,12 @@ object Partitioner {
       def readWithFileMetadata: Dataset[(FileMetadata, M)] = source.asDataset(None).withFileMetadata
     }
 
+    extension [M: Codec](source: IfPresent[Source[M, None]])(using Presence.Check) {
+      def readIfPresent: Option[Dataset[M]] = source.asDatasetIfPresent(None).map(_.values)
+      def readWithFileMetadataIfPresent: Option[Dataset[(FileMetadata, M)]] =
+        source.asDatasetIfPresent(None).map(_.withFileMetadata)
+    }
+
     given Determinator[EmptyTuple, None] with {
       def decode(path: String): EmptyTuple = EmptyTuple
       def predicate(p: None): Expr[EmptyTuple] => Expr[Boolean] = _ => lit(true)
@@ -134,6 +140,11 @@ object Partitioner {
   object Hive {
     extension [M: Codec](source: Source[M, Partitioner.Hive[EmptyTuple]]) {
       def read: Dataset[M] = source.asDataset(Partitioner.Hive.fromValue(EmptyTuple)).values
+    }
+
+    extension [M: Codec](source: IfPresent[Source[M, Partitioner.Hive[EmptyTuple]]])(using Presence.Check) {
+      def readIfPresent: Option[Dataset[M]] =
+        source.asDatasetIfPresent(Partitioner.Hive.fromValue(EmptyTuple)).map(_.values)
     }
 
     private final case class HiveImpl[T: K0.ProductInstancesOf[

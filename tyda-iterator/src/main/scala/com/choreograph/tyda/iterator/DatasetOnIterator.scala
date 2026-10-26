@@ -69,6 +69,10 @@ object DatasetOnIterator {
           .map(_.getPath.toString)
         val parser = HivePartitionParser.makeParser(using codec)
         partitions.map(parser)
+      case Dataset.ReadFilePaths(path, filenameGlobFilter) =>
+        val hadoopPath = new Path(path, filenameGlobFilter)
+        val fs = hadoopPath.getFileSystem(new Configuration())
+        Option(fs.globStatus(hadoopPath)).iterator.flatten.filter(_.isFile).map(_.getPath.toString)
       case _: (Dataset.Read[?] | Dataset.ReadWithMetadata[?] | Dataset.ReadTablePartitionsPaths[?]) =>
         throw new NotImplementedError(
           "DatasetOnIterator currently only has limited support for read operations. Only Parquet format is partly supported."

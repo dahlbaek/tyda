@@ -245,6 +245,15 @@ object DatasetOnSpark {
           val parser = HivePartitionParser.makeParser
           val decoded = partitions.map(parser)
           IntermediateDataset(spark.createDataset(decoded))
+        case Dataset.ReadFilePaths(path, filenameGlobFilter) =>
+          val hadoopPath = new Path(path, filenameGlobFilter)
+          val fs = hadoopPath.getFileSystem(spark.sparkContext.hadoopConfiguration)
+          val files = Option(fs.globStatus(hadoopPath))
+            .iterator
+            .flatten
+            .filter(_.isFile)
+            .map(_.getPath.toString)
+          IntermediateDataset(spark.createDataset(files.toSeq))
         case Dataset.ReadTablePartitionsPaths(identifier, location, _) =>
           val df = location match {
             case TableLocation.Native =>

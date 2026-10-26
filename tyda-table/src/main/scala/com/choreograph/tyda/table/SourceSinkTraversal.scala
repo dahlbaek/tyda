@@ -18,12 +18,29 @@ trait SourceSinkTraversal[Args] {
   def mapSources(f: SourceSinkTraversal.SourceMapper): Args => Args
   def mapSinks(f: SourceSinkTraversal.SinkMapper): Args => Args
 
+  /** Like [[mapSources]], but also tells `f` whether each source is nested
+    * inside an [[IfPresent]].
+    *
+    * The default implementation passes `ifPresent` on unchanged, so instances
+    * that only implement [[mapSources]] inherit the flag of their context.
+    *
+    * @param ifPresent
+    *   whether `Args` itself is nested inside an [[IfPresent]]
+    */
+  def mapSourcesInContext(f: SourceSinkTraversal.ContextualSourceMapper, ifPresent: Boolean): Args => Args =
+    mapSources([m, p <: Partitioner] => (s: Source[m, p], name: TypeName[m]) => f(s, name, ifPresent))
+
   final def sources(args: Args): List[SourceAndModelName[?]] = {
     val buffer = mutable.ArrayBuffer.empty[SourceAndModelName[?]]
-    val _ = mapSources { [m, p <: Partitioner] => (s: Source[m, p], name: TypeName[m]) =>
-      buffer.append(SourceAndModelName(s, name))
-      s
-    }(args)
+    val _ =
+      mapSourcesInContext(
+        [m, p <: Partitioner] =>
+          (s: Source[m, p], name: TypeName[m], ifPresent: Boolean) => {
+            buffer.append(SourceAndModelName(s, name, ifPresent))
+            s
+          },
+        ifPresent = false
+      )(args)
     buffer.toList
   }
 
@@ -40,6 +57,7 @@ trait SourceSinkTraversal[Args] {
 object SourceSinkTraversal {
   type SourceMapper = [m, p <: Partitioner] => (Source[m, p], TypeName[m]) => Source[m, p]
   type SinkMapper = [m, p <: Partitioner] => (Sink[m, p], TypeName[m]) => Sink[m, p]
+  type ContextualSourceMapper = [m, p <: Partitioner] => (Source[m, p], TypeName[m], Boolean) => Source[m, p]
 
   def apply[Args: SourceSinkTraversal]: SourceSinkTraversal[Args] = summon
 
@@ -65,11 +83,17 @@ object SourceSinkTraversal {
 
   given source[M: TypeName, P <: Partitioner]: SourceSinkTraversal[Source[M, P]] with {
     def mapSources(f: SourceMapper): Source[M, P] => Source[M, P] = (s: Source[M, P]) => f(s, TypeName[M])
+    override def mapSourcesInContext(
+        f: ContextualSourceMapper,
+        ifPresent: Boolean
+    ): Source[M, P] => Source[M, P] = (s: Source[M, P]) => f(s, TypeName[M], ifPresent)
     def mapSinks(f: SinkMapper): Source[M, P] => Source[M, P] = identity
   }
 
   given option[T: SourceSinkTraversal as inner]: SourceSinkTraversal[Option[T]] with {
     def mapSources(f: SourceMapper): Option[T] => Option[T] = (arg: Option[T]) => arg.map(inner.mapSources(f))
+    override def mapSourcesInContext(f: ContextualSourceMapper, ifPresent: Boolean): Option[T] => Option[T] =
+      (arg: Option[T]) => arg.map(inner.mapSourcesInContext(f, ifPresent))
     def mapSinks(f: SinkMapper): Option[T] => Option[T] = (arg: Option[T]) => arg.map(inner.mapSinks(f))
   }
 
@@ -77,12 +101,16 @@ object SourceSinkTraversal {
       factory: Factory[T, C]
   ): SourceSinkTraversal[C] with {
     def mapSources(f: SourceMapper): C => C = (args: C) => factory.fromSpecific(args.map(inner.mapSources(f)))
+    override def mapSourcesInContext(f: ContextualSourceMapper, ifPresent: Boolean): C => C =
+      (args: C) => factory.fromSpecific(args.map(inner.mapSourcesInContext(f, ifPresent)))
     def mapSinks(f: SinkMapper): C => C = (args: C) => factory.fromSpecific(args.map(inner.mapSinks(f)))
   }
 
   given product[T](using inst: K0.ProductInstances[SourceSinkTraversal, T]): SourceSinkTraversal[T] with {
     def mapSources(f: SourceMapper): T => T =
       args => inst.map(args)([t] => (traversal, value) => traversal.mapSources(f)(value))
+    override def mapSourcesInContext(f: ContextualSourceMapper, ifPresent: Boolean): T => T =
+      args => inst.map(args)([t] => (traversal, value) => traversal.mapSourcesInContext(f, ifPresent)(value))
     def mapSinks(f: SinkMapper): T => T =
       args => inst.map(args)([t] => (traversal, value) => traversal.mapSinks(f)(value))
   }
@@ -91,6 +119,11 @@ object SourceSinkTraversal {
     new SourceSinkTraversal[T] {
       def mapSources(f: SourceMapper): T => T =
         args => inst.fold(args)([t <: T] => (traversal, value) => traversal.mapSources(f)(value))
+      override def mapSourcesInContext(f: ContextualSourceMapper, ifPresent: Boolean): T => T =
+        args =>
+          inst.fold(args)([t <: T] =>
+            (traversal, value) => traversal.mapSourcesInContext(f, ifPresent)(value)
+          )
       def mapSinks(f: SinkMapper): T => T =
         args => inst.fold(args)([t <: T] => (traversal, value) => traversal.mapSinks(f)(value))
     }

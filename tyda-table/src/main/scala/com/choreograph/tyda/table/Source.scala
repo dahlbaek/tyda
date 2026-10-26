@@ -83,7 +83,10 @@ object Source {
     // We add a dummy file extension so that java PathMatcher will match correctly
     p.path("/") + "file"
 
-  private def matchingValues[M](dataMap: Map[String, Seq[M]], p: Partitioner): MapView[String, Seq[M]] =
+  private[table] def matchingValues[M](
+      dataMap: Map[String, Seq[M]],
+      p: Partitioner
+  ): MapView[String, Seq[M]] =
     val fs = FileSystems.getDefault()
     val readPath = createTestPath(p)
     val matcher = fs.getPathMatcher("glob:" + readPath)

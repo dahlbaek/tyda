@@ -44,6 +44,23 @@ object SourceSinkTraversalSpec {
       sum1: Sum,
       sum2: Sum
   )
+
+  final case class Pair(first: Table1.Source, second: Table2.Source)
+
+  final case class OnlyMapSources[M](source: Source[M, Partitioner.None])
+
+  object OnlyMapSources {
+    given [M: TypeName]: SourceSinkTraversal[OnlyMapSources[M]] with {
+      def mapSources(f: SourceSinkTraversal.SourceMapper): OnlyMapSources[M] => OnlyMapSources[M] =
+        args => OnlyMapSources(f(args.source, TypeName[M]))
+      def mapSinks(f: SourceSinkTraversal.SinkMapper): OnlyMapSources[M] => OnlyMapSources[M] = identity
+    }
+  }
+
+  final case class OnlyMapSourcesArgs(
+      required: OnlyMapSources[Model1],
+      ifPresent: IfPresent[OnlyMapSources[Model2]]
+  )
 }
 
 class SourceSinkTraversalSpec extends AnyFunSuite {
@@ -78,6 +95,51 @@ class SourceSinkTraversalSpec extends AnyFunSuite {
         SourceAndModelName(source2, TypeName[Model2]),
         SourceAndModelName(source4, TypeName[Model4])
       ))
+  }
+
+  test("plain source is not ifPresent") {
+    SourceSinkTraversal[Table1.Source].sources(source).map(_.ifPresent) mustBe List(false)
+  }
+
+  test("source inside IfPresent is ifPresent") {
+    SourceSinkTraversal[IfPresent[Table1.Source]].sources(IfPresent(source)).map(_.ifPresent) mustBe
+      List(true)
+  }
+
+  test("source inside Option is not ifPresent") {
+    SourceSinkTraversal[Option[Table1.Source]].sources(Some(source)).map(_.ifPresent) mustBe List(false)
+  }
+
+  test("source inside IfPresent inside Option is ifPresent") {
+    SourceSinkTraversal[Option[IfPresent[Table1.Source]]]
+      .sources(Some(IfPresent(source)))
+      .map(_.ifPresent) mustBe List(true)
+  }
+
+  test("all sources of a product inside IfPresent are ifPresent") {
+    SourceSinkTraversal[IfPresent[Pair]].sources(IfPresent(Pair(source, source2))) must
+      contain theSameElementsAs List(
+        SourceAndModelName(source, TypeName[Model1], ifPresent = true),
+        SourceAndModelName(source2, TypeName[Model2], ifPresent = true)
+      )
+  }
+
+  test("instance implementing only mapSources inherits ifPresent from its context") {
+    val sources = SourceSinkTraversal[OnlyMapSourcesArgs].sources(
+      OnlyMapSourcesArgs(OnlyMapSources(source), IfPresent(OnlyMapSources(source2)))
+    )
+    sources must contain theSameElementsAs
+      (List(
+        SourceAndModelName(source, TypeName[Model1]),
+        SourceAndModelName(source2, TypeName[Model2], ifPresent = true)
+      ))
+  }
+
+  test("mapSources rewrites sources inside IfPresent") {
+    val renamed = SourceSinkTraversal[IfPresent[Table1.Source]].mapSources([m, p <: Partitioner] =>
+      (_: Source[m, p], _: TypeName[m]) => Source.Path[m, p]("renamed")
+    )(IfPresent(source))
+    renamed mustBe IfPresent(Source.Path[Model1, Partitioner.None]("renamed"))
   }
 
   test("extract sinks") {

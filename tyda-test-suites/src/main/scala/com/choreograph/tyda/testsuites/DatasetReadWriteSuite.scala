@@ -302,6 +302,33 @@ trait DatasetReadWriteSuite extends DatasetSuite {
     }
   }
 
+  test("read partitions paths below a missing base path") {
+    if includeReadTests then {
+      Using.resource(TmpPath(tmpDir, cleanupPath)) { tmpPath =>
+        val readDs = Dataset.readPartitionsPaths[(p1: Int)](s"${tmpPath.path}/p1=1")
+        checkSame(implementation.collect(readDs), Seq.empty).check
+      }
+    }
+  }
+
+  test("read file paths") {
+    if includeReadTests then {
+      Using.resource(TmpPath(tmpDir, cleanupPath)) { tmpPath =>
+        val basePath = tmpPath.path
+        reference.execute(Dataset.from(Seq(1L)).writeToPath(s"$basePath/p1=1", format))
+        reference.execute(Dataset.empty[Long].writeToPath(s"$basePath/p1=2", format))
+        new File(s"$basePath/p1=3").mkdirs(): Unit
+        def files(path: String) = implementation.collect(Dataset.readFilePaths(path, pattern(format)))
+        assert(files(s"$basePath/p1=1").nonEmpty)
+        assert(files(s"$basePath/p1=2").nonEmpty)
+        assert(files(s"$basePath/p1=3").isEmpty)
+        assert(!files(s"$basePath/p1=*").exists(_.contains("p1=3")))
+        assert(files(s"$basePath/missing").isEmpty)
+        assert(files(s"$basePath/missing/p1=*").isEmpty)
+      }: Unit
+    }
+  }
+
   testReadWrite[Boolean]
   testReadWrite[Byte]
   testReadWrite[Short]
