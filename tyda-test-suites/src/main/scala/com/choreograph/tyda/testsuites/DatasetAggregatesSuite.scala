@@ -191,6 +191,15 @@ trait DatasetAggregatesSuite extends DatasetSuite {
     "countDistinct struct multiple and supported ungrouped",
     ds => ds.aggregate(r => (d1 = countDistinct(r._1), d2 = countDistinct(r._2), tot = count(r)))
   )
+  // Only the aggregates are selected since NaN keys do not compare equal in the test
+  test[(Double, Pair), (d: Long, tot: Long)](
+    "countDistinct struct and supported with NaN key",
+    ds =>
+      ds.groupByKey(_._1)
+        .aggregate(r => (d = countDistinct(r._2), tot = count(r)))
+        .select(r => (d = r.d, tot = r.tot)),
+    Seq((Double.NaN, (TinyByte(1), TinyByte(2))))
+  )
   test[Pair, Option[Long]]("countDistinct struct ungrouped", ds => ds.aggregate(countDistinct))
   test[Seq[Int], Long](
     "countDistinct array",
