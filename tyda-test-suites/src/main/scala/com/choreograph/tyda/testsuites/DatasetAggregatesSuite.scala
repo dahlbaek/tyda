@@ -191,6 +191,11 @@ trait DatasetAggregatesSuite extends DatasetSuite {
     "countDistinct struct multiple and supported ungrouped",
     ds => ds.aggregate(r => (d1 = countDistinct(r._1), d2 = countDistinct(r._2), tot = count(r)))
   )
+  test[(Option[TinyByte], Pair), (key: Option[TinyByte], d: Long, tot: Long)](
+    "countDistinct struct and supported with nullable key",
+    ds => ds.groupByKey(_._1).aggregate(r => (d = countDistinct(r._2), tot = count(r))),
+    Seq((None, (TinyByte(1), TinyByte(2))))
+  )
   test[Pair, Option[Long]]("countDistinct struct ungrouped", ds => ds.aggregate(countDistinct))
   test[Seq[Int], Long](
     "countDistinct array",
