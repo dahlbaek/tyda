@@ -1229,6 +1229,7 @@ trait ExprEvaluationSuiteBase extends AnyFunSuite {
   testCast[Seq[Byte], Seq[Double]](_.map(_.toDouble))
   testCast[Seq[Float], Seq[Double]](_.map(_.toDouble))
   testCast[Seq[Seq[Int]], Seq[Seq[Long]]](_.map(_.map(_.toLong)))
+  testCast[Seq[Seq[Int]], Seq[Seq[Double]]](_.map(_.map(_.toDouble)))
 
   testTryCast[Decimal[19, 3], Decimal[38, 9]](v => Decimal[38, 9](v.toBigDecimal))
   testTryCast[Decimal[19, 1], Decimal[19, 0]](v => Decimal[19, 0](v.toBigDecimal))
